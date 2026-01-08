@@ -1,0 +1,17 @@
+# Medieval City Simulation Game
+# Core dependencies
+
+# For colored terminal output
+colorama>=0.4.6
+
+# For data serialization
+pyyaml>=6.0
+
+# For random name generation
+names>=0.3.0
+
+# For better CLI interface
+prompt_toolkit>=3.0.0
+
+# For dice rolling and DnD mechanics
+dice>=4.0.0
