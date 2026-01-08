@@ -93,13 +93,10 @@ class GameCLI:
             try:
                 # Get input
                 if self.game.running:
-                    location = self.game.player.entity.get_component('location')
-                    loc_name = "Unknown"
-                    if location and location.current_location_id:
-                        loc = self.game.world.get_location(location.current_location_id)
-                        if loc:
-                            loc_name = loc.name
-                    prompt = f"\n[{self.game.time.current_time.format_time()}] {loc_name}> "
+                    # Get location info for prompt
+                    loc_name = self._get_current_location_name()
+                    time_str = self.game.time.current_time.format_time()
+                    prompt = f"\n[{time_str}] {loc_name}> "
                 else:
                     prompt = "\n> "
 
@@ -119,6 +116,37 @@ class GameCLI:
                 self.running = False
 
         print("\nFarewell, adventurer!")
+
+    def _get_current_location_name(self) -> str:
+        """Get the name of the player's current location."""
+        if not self.game.world:
+            return "Unknown"
+
+        # For new complete world system
+        if hasattr(self.game.world, 'player_context') and self.game.world.player_context:
+            ctx = self.game.world.player_context
+            if ctx.building_id:
+                building = self.game.world.city_map.buildings.get(ctx.building_id)
+                if building:
+                    if ctx.room_id:
+                        room = building.rooms.get(ctx.room_id)
+                        return f"{building.name} - {room.name}" if room else building.name
+                    return building.name
+            elif ctx.current_street:
+                street = self.game.world.city_map.streets.get(ctx.current_street)
+                if street:
+                    return street.name
+            return "City Streets"
+
+        # Fallback for old world system
+        if hasattr(self.game.world, 'get_location'):
+            location = self.game.player.entity.get_component('location')
+            if location and location.current_location_id:
+                loc = self.game.world.get_location(location.current_location_id)
+                if loc:
+                    return loc.name
+
+        return "Unknown"
 
     def process_command(self, command: str) -> str:
         """Process a command and return the result."""
@@ -171,38 +199,56 @@ class GameCLI:
         city_name = ' '.join(args) if args else 'Ravenholm'
 
         print(f"\nGenerating the city of {city_name}...")
-        print("Creating districts, buildings, and inhabitants...")
 
         try:
-            self.game.initialize(city_name)
+            self.game.initialize(city_name, use_full_city=True)
 
-            # Get starting location info
-            location = self.game.player.entity.get_component('location')
-            start_desc = ""
-            if location and location.current_location_id:
-                start_desc = self.game.world.describe_location(
-                    location.current_location_id
-                )
+            # Get stats
+            npc_count = len(self.game.entities.get_by_type('npc'))
+            faction_count = len(self.game.entities.get_by_type('faction'))
+
+            # Get building/street count from new world system
+            if hasattr(self.game.world, 'city_map'):
+                building_count = len(self.game.world.city_map.buildings)
+                street_count = len(self.game.world.city_map.streets)
+                district_count = len(self.game.world.city_map.districts)
+            else:
+                building_count = len(getattr(self.game.world, 'locations', {}))
+                street_count = 0
+                district_count = 0
+
+            law_count = len(self.game.politics.laws) if self.game.politics else 0
+
+            # Get starting location description
+            if hasattr(self.game.world, 'get_current_location_description'):
+                start_desc = self.game.world.get_current_location_description()
+            else:
+                start_desc = "You stand at the city gates."
 
             return f"""
-{'=' * 50}
+{'=' * 60}
 Welcome to {city_name}!
-{'=' * 50}
+{'=' * 60}
 
 You are an adventurer who has just arrived at the city gates.
 A bustling medieval city awaits you, full of opportunity and danger.
 
-The city has:
-  - {len(self.game.entities.get_by_type('npc'))} inhabitants
-  - {len(self.game.world.locations)} locations
-  - {len(self.game.politics.laws)} laws in effect
-  - {len([f for f in self.game.entities.get_by_type('faction')])} factions vying for power
+**The City of {city_name}:**
+  • {district_count} districts
+  • {street_count} named streets
+  • {building_count} buildings (each with detailed interiors)
+  • {npc_count} inhabitants with unique personalities
+  • {law_count} laws in effect
+  • {faction_count} factions vying for power
 
 {start_desc}
 
 Type 'help' for a list of commands.
+Type 'map' to see your surroundings.
 """
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             return f"Error starting game: {e}"
 
     def _cmd_load_game(self, args: list) -> str:
@@ -244,25 +290,8 @@ Type 'help' for a list of commands.
 
     def _cmd_map(self, args: list) -> str:
         """Show the map of nearby locations."""
-        location = self.game.player.entity.get_component('location')
-        if not location or not location.current_location_id:
-            return "You don't know where you are."
-
-        current = self.game.world.get_location(location.current_location_id)
-        if not current:
-            return "You are in an unknown place."
-
-        lines = [f"**Current Location: {current.name}**"]
-        lines.append("\nConnected locations:")
-
-        for loc_id in current.connected_to:
-            loc = self.game.world.get_location(loc_id)
-            if loc:
-                # Count NPCs there
-                npc_count = len(self.game.world.get_npcs_at(loc_id))
-                lines.append(f"  - {loc.name} ({loc.location_type}) [{npc_count} people]")
-
-        return '\n'.join(lines)
+        # Use game's map command which handles both world systems
+        return self.game.process_command('map ' + ' '.join(args))
 
     def _cmd_factions(self, args: list) -> str:
         """Show faction information."""

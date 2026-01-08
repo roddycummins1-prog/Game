@@ -56,10 +56,14 @@ class Game:
         # This affects economy (harvests), NPC behavior, etc.
         pass
 
-    def initialize(self, city_name: str = "Ravenholm") -> None:
+    def initialize(self, city_name: str = "Ravenholm", use_full_city: bool = True) -> None:
         """
         Initialize a new game with all subsystems.
         Call this to start a fresh game.
+
+        Args:
+            city_name: Name of the city
+            use_full_city: If True, generate a complete detailed city with all streets and buildings
         """
         self.city_name = city_name
 
@@ -67,17 +71,24 @@ class Game:
         from ..systems.economy import EconomySystem
         from ..systems.politics import PoliticsSystem
         from ..systems.social import SocialSystem
-        from ..world.world import World
         from ..player.player import Player
 
         self.economy = EconomySystem(self)
         self.politics = PoliticsSystem(self)
         self.social = SocialSystem(self)
-        self.world = World(self)
-        self.player = Player(self)
 
-        # Generate the initial city
-        self.world.generate_city(city_name)
+        if use_full_city:
+            # Use the new complete world system
+            from ..world.complete_world import CompleteWorld
+            self.world = CompleteWorld(self)
+            self.world.generate(city_name, "large")
+        else:
+            # Use the simpler world system
+            from ..world.world import World
+            self.world = World(self)
+            self.world.generate_city(city_name)
+
+        self.player = Player(self)
 
         self.running = True
 
@@ -198,8 +209,15 @@ class Game:
         # Route command to appropriate handler
         if cmd in ['look', 'l']:
             return self._cmd_look(args)
-        elif cmd in ['go', 'move', 'walk']:
+        elif cmd in ['go', 'move', 'walk', 'n', 's', 'e', 'w', 'north', 'south', 'east', 'west']:
+            # Handle direction shortcuts
+            if cmd in ['n', 'north', 's', 'south', 'e', 'east', 'w', 'west']:
+                args = [cmd] + args
             return self._cmd_go(args)
+        elif cmd in ['enter']:
+            return self._cmd_enter(args)
+        elif cmd in ['exit', 'leave', 'out']:
+            return self._cmd_go(['exit'])
         elif cmd in ['talk', 'speak']:
             return self._cmd_talk(args)
         elif cmd in ['buy', 'purchase']:
@@ -214,6 +232,12 @@ class Game:
             return self._cmd_inventory(args)
         elif cmd in ['time']:
             return self._cmd_time(args)
+        elif cmd in ['map', 'm']:
+            return self._cmd_map(args)
+        elif cmd in ['find', 'search', 'where']:
+            return self._cmd_find(args)
+        elif cmd in ['district', 'area']:
+            return self._cmd_district(args)
         elif cmd in ['help', '?']:
             return self._cmd_help(args)
         else:
@@ -221,17 +245,61 @@ class Game:
 
     def _cmd_look(self, args: List[str]) -> str:
         """Look at the current location or a specific thing."""
-        if self.player and self.world:
-            return self.player.look(args)
+        if not args:
+            # Look at current location
+            if hasattr(self.world, 'get_current_location_description'):
+                return self.world.get_current_location_description()
+            elif self.player and self.world:
+                return self.player.look(args)
+        else:
+            # Look at something specific
+            if self.player:
+                return self.player.look(args)
         return "You look around but see nothing."
 
     def _cmd_go(self, args: List[str]) -> str:
         """Move to a different location."""
         if not args:
-            return "Go where? Specify a direction or location."
-        if self.player:
-            return self.player.go(' '.join(args))
+            return "Go where? Specify a direction (n/s/e/w) or location name."
+        destination = ' '.join(args)
+        if hasattr(self.world, 'move_player'):
+            return self.world.move_player(destination)
+        elif self.player:
+            return self.player.go(destination)
         return "You cannot move right now."
+
+    def _cmd_enter(self, args: List[str]) -> str:
+        """Enter a building."""
+        if not args:
+            return "Enter where? Specify a building name."
+        destination = "enter " + ' '.join(args)
+        if hasattr(self.world, 'move_player'):
+            return self.world.move_player(destination)
+        return "You cannot enter that."
+
+    def _cmd_map(self, args: List[str]) -> str:
+        """Show a map of the area."""
+        if hasattr(self.world, 'get_local_map'):
+            if args and args[0] == 'city':
+                return self.world.get_city_overview()
+            return self.world.get_local_map()
+        return "No map available."
+
+    def _cmd_find(self, args: List[str]) -> str:
+        """Find a location."""
+        if not args:
+            return "Find what? Specify a place name or type (e.g., 'tavern', 'blacksmith')."
+        query = ' '.join(args)
+        if hasattr(self.world, 'find_location'):
+            return self.world.find_location(query)
+        return f"Cannot search for '{query}'."
+
+    def _cmd_district(self, args: List[str]) -> str:
+        """Get information about the current or specified district."""
+        district_id = ' '.join(args) if args else None
+        if hasattr(self.world, 'get_district_info'):
+            return self.world.get_district_info(district_id)
+        return "No district information available."
 
     def _cmd_talk(self, args: List[str]) -> str:
         """Talk to an NPC."""
@@ -289,15 +357,34 @@ class Game:
     def _cmd_help(self, args: List[str]) -> str:
         """Show help text."""
         return """
-Available Commands:
-  look [thing]     - Look around or at something specific
-  go <place>       - Move to a location
+**MOVEMENT**
+  n/s/e/w          - Walk in a direction (north, south, east, west)
+  go <place>       - Go to a named location or street
+  enter <building> - Enter a building
+  exit / leave     - Exit current building to the street
+
+**EXPLORATION**
+  look [thing]     - Look around or examine something specific
+  map              - Show ASCII map of immediate area
+  map city         - Show city district overview
+  find <place>     - Find a location and get directions
+  district         - Get info about current district
+
+**INTERACTION**
   talk <person>    - Talk to someone
   buy <item>       - Purchase an item
   sell <item>      - Sell an item
-  wait [hours]     - Wait for time to pass
-  status           - Show your status
-  inventory        - Show your inventory
+
+**CHARACTER**
+  status           - Show your status and stats
+  inventory (i)    - Show your inventory
+
+**TIME**
   time             - Show the current time
+  wait [hours]     - Wait for time to pass (default: 1 hour)
+
+**OTHER**
   help             - Show this help
+  save [filename]  - Save the game
+  quit             - Exit
 """
